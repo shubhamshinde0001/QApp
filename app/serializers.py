@@ -146,3 +146,26 @@ class StorySerializer(serializers.ModelSerializer):
         if request and request.user.is_authenticated:
             validated_data["user"] = request.user
         return super().create(validated_data)
+
+class PostCreateSerializer(serializers.ModelSerializer):
+    tags = serializers.ListField(
+        child=serializers.CharField(),
+        write_only=True
+    )
+
+    class Meta:
+        model = Post
+        fields = ["title", "description", "post_type", "hide_identity", "tags"]
+
+    def create(self, validated_data):
+        tag_names = validated_data.pop("tags", [])
+        post = Post.objects.create(**validated_data)
+
+        tag_objects = []
+        for name in tag_names:
+            tag, _ = Tag.objects.get_or_create(name=name.lower().strip())
+            tag_objects.append(tag)
+
+        post.tags.set(tag_objects)
+        return post
+

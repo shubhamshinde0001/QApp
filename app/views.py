@@ -7,7 +7,7 @@ from django.db.models import Count, Q
 import random
 
 from .models import Post, Reply, Tag, TemporaryUser, Reaction, ReplyReaction
-from .serializers import PostListSerializer, PostDetailSerializer, ReplySerializer, TagSerializer, TemporaryUserSerializer
+from .serializers import PostCreateSerializer, PostListSerializer, PostDetailSerializer, ReplySerializer, TagSerializer, TemporaryUserSerializer
 from .permissions import CanPostAnonymous
 
 class TagViewSet(viewsets.ReadOnlyModelViewSet):
@@ -19,6 +19,8 @@ class PostViewSet(viewsets.ModelViewSet):
     permission_classes = [CanPostAnonymous]
 
     def get_serializer_class(self):
+        if self.action == 'create':
+            return PostCreateSerializer     # ⭐ NEW
         if self.action in ['list', 'recommended', 'random_feed', 'mixed_feed']:
             return PostListSerializer
         return PostDetailSerializer
@@ -26,22 +28,33 @@ class PostViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = super().get_queryset()
         if self.action == 'list':
-            # default: order by newest first
             return queryset.order_by('-created_at')
         return queryset
 
     def perform_create(self, serializer):
         temp_token = self.request.data.get('temp_token') or self.request.headers.get('X-Temp-Token')
         hide_identity = self.request.data.get('hide_identity', False)
+
         with transaction.atomic():
+            post = serializer.save()  # ⭐ First create post + tags
+
+            # Attach author AFTER post is created
             if self.request.user.is_authenticated:
-                serializer.save(author=self.request.user, hide_identity=hide_identity)
+                post.author = self.request.user
+                post.hide_identity = hide_identity
+                post.save()
+
             elif temp_token:
                 temp_user, _ = TemporaryUser.objects.get_or_create(token=temp_token)
-                serializer.save(temp_author=temp_user, hide_identity=hide_identity)
+                post.temp_author = temp_user
+                post.hide_identity = hide_identity
+                post.save()
+
             else:
                 temp_user = TemporaryUser.objects.create()
-                serializer.save(temp_author=temp_user, hide_identity=True)
+                post.temp_author = temp_user
+                post.hide_identity = True
+                post.save()
 
     # -----------------------------
     # 🌀 Random Feed for Homepage
